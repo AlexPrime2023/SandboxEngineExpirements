@@ -1,0 +1,58 @@
+#version 450 core
+
+layout(binding = 0) uniform sampler2D panorama_texture;
+
+layout(rgba32f, binding = 0) uniform image2D cubemap_texture_face;
+
+layout(std140, binding = 0) uniform ConstBuffer {
+    uint faceIndex;
+    uint faceSize;
+};
+
+const vec3 CUBE_FACES_N[6] = vec3[](
+    vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0),
+    vec3(0, -1, 0), vec3(0, 0, 1), vec3(0, 0, -1)
+);
+
+const vec3 CUBE_FACES_T[6] = vec3[](
+    vec3(0, 0, -1), vec3(0, 0, 1), vec3(1, 0, 0),
+    vec3(1, 0, 0), vec3(1, 0, 0), vec3(-1, 0, 0)
+);
+
+const vec3 CUBE_FACES_B[6] = vec3[](
+    vec3(0, -1, 0), vec3(0, -1, 0), vec3(0, 0, 1),
+    vec3(0, 0, -1), vec3(0, -1, 0), vec3(0, -1, 0)
+);
+
+vec2 ComputePanoramaTexCoord(vec3 direction) {
+    const vec2 inverseAtan = vec2(0.1591, 0.3183);
+    return vec2(atan(direction.z, direction.x), asin(-direction.y)) * inverseAtan + 0.5;
+}
+
+vec3 GetCubeDirection(uint curFaceIndex, vec2 uv) {
+    vec2 xy = uv * 2.0 - 1.0;
+
+    vec3 normal = CUBE_FACES_N[curFaceIndex];
+    vec3 tangent = CUBE_FACES_T[curFaceIndex];
+    vec3 binormal = CUBE_FACES_B[curFaceIndex];
+    
+    return normalize(normal + xy.x * tangent + xy.y * binormal);
+}
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+void main() {
+    ivec2 dispatchID = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 imageSize = ivec2(faceSize);
+
+    if (dispatchID.x >= imageSize.x || dispatchID.y >= imageSize.y)
+        return;
+
+    vec2 uv = (vec2(dispatchID) + 0.5) / vec2(imageSize); // Normalize pixel coordinates
+    vec3 direction = GetCubeDirection(faceIndex, uv);
+    vec2 panoramaTexCoord = ComputePanoramaTexCoord(direction);
+
+    vec4 panoramaSample = texture(panorama_texture, panoramaTexCoord);
+
+    imageStore(cubemap_texture_face, dispatchID, panoramaSample);
+}
